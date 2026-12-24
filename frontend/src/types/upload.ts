@@ -5,9 +5,36 @@
  * frontend can't silently drift from what the API actually accepts.
  */
 
-/** Mirrors `app.models.upload.UploadStatus`. Only "uploaded" is ever set
- * today — the rest are reserved for pipeline stages not yet implemented. */
+import type { WorkflowStatus, WorkflowStep } from "./workflow";
+
+/** Mirrors `app.models.upload.UploadStatus`. */
 export type UploadStatus = "uploaded" | "queued" | "processing" | "completed" | "failed";
+
+/** Mirrors `app.models.job.ProcessingJobStatus`. */
+export type ProcessingJobStatus =
+  | "queued"
+  | "claimed"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+/** Response body of `GET /api/v1/uploads/{upload_id}/job`. */
+export interface ProcessingJobRead {
+  job_id: string;
+  upload_id: string;
+  status: ProcessingJobStatus;
+  current_stage: string;
+  progress_percent: number;
+  attempt_count: number;
+  max_attempts: number;
+  last_error: string | null;
+  worker_id: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 /** Response body of `POST /api/v1/uploads` (see `UploadCreateResponse`). */
 export interface UploadCreateResponse {
@@ -51,11 +78,13 @@ export interface UploadRead {
    * All `null` until `status` reaches "completed" (or forever on "failed").
    */
   transcript: string | null;
+  transcription_segments_json?: string | null;
   documentation_markdown: string | null;
   sop_markdown: string | null;
   faq_markdown: string | null;
   summary_markdown: string | null;
   processing_error: string | null;
+  workflow_id?: string | null;
 }
 
 /** Response body of `GET /api/v1/uploads` (paginated list, newest first). */
@@ -78,6 +107,23 @@ export interface ApiErrorBody {
 }
 
 /** Response body of `GET /api/v1/uploads/{upload_id}/results` (see `ResultsResponse`). */
+export interface ResultsFrameMetadata {
+  frame_index: number;
+  timestamp_seconds: number;
+  url: string;
+  sha256_hash: string;
+  phash: string;
+  width: number | null;
+  height: number | null;
+}
+
+export interface ResultsTranscriptSegment {
+  text: string;
+  start: number;
+  end: number;
+  confidence: number;
+}
+
 export interface ResultsResponse {
   upload_id: string;
   status: UploadStatus;
@@ -89,6 +135,12 @@ export interface ResultsResponse {
   faq: string | null;
   summary: string | null;
   error: string | null;
+  workflow_steps?: WorkflowStep[];
+  transcription_segments?: ResultsTranscriptSegment[];
+  frames?: ResultsFrameMetadata[];
+  workflow_id?: string | null;
+  overall_review_status?: WorkflowStatus | null;
+  evidence_coverage?: number | null;
 }
 
 /**

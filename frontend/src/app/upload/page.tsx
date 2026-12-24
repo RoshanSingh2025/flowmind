@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Workflow } from "lucide-react";
 import Link from "next/link";
 
+import { AuthNavAction } from "@/components/auth/AuthNavAction";
 import { UploadDropzone } from "@/components/upload/UploadDropzone";
 
 export const metadata: Metadata = {
@@ -21,21 +22,22 @@ export default function UploadPage() {
     <main className="relative min-h-screen overflow-hidden">
       <div className="grid-overlay bg-mesh-glow absolute inset-0 -z-10 [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,black,transparent)]" />
 
-      <header className="container flex items-center justify-between py-6">
+      <header className="container flex flex-wrap items-center justify-between gap-3 py-5 sm:py-6">
         <Link href="/" className="flex items-center gap-2 font-display text-lg font-semibold">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo to-teal text-background">
             <Workflow className="h-4.5 w-4.5" strokeWidth={2.5} />
           </span>
           FlowMind
         </Link>
-        <div className="flex items-center gap-6">
-          <Link href="/dashboard" className="text-sm text-muted transition-colors hover:text-foreground">
+        <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-3 sm:gap-5">
+          <Link href="/dashboard" className="text-sm text-muted transition-colors hover:text-foreground whitespace-nowrap">
             Dashboard
           </Link>
-          <Link href="/" className="text-sm text-muted transition-colors hover:text-foreground">
-            Back to home
+          <AuthNavAction />
+          <Link href="/" className="text-sm text-muted transition-colors hover:text-foreground whitespace-nowrap">
+            Home
           </Link>
-        </div>
+        </nav>
       </header>
 
       <div className="container flex flex-col items-center pb-24 pt-12 text-center">
@@ -75,8 +77,9 @@ export default function UploadPage() {
           Upload a screen recording
         </h1>
         <p className="mt-4 max-w-lg text-balance text-muted">
-          Drop in a recording of your product being used. FlowMind stores it and prepares it for
-          the next pipeline stage.
+          Drop in a software walkthrough or tutorial MP4. FlowMind extracts keyframes and audio,
+          transcribes with Faster-Whisper, analyzes UI actions with Gemini, and generates
+          evidence-backed documentation.
         </p>
 
         <div className="mt-12 w-full max-w-xl">

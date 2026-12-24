@@ -17,11 +17,15 @@ re-reading the file from disk.
 from __future__ import annotations
 
 import enum
+from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Enum, Float, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import BigInteger, Enum, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.orm import Mapped, Relationship, mapped_column
 
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 
 class UploadStatus(str, enum.Enum):
@@ -67,14 +71,33 @@ class Upload(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     # --- Pipeline outputs (populated by the background processing pipeline) ---
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcription_segments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     documentation_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     sop_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     faq_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Link to workflow (populated after pipeline completes)
+    workflow_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+
+    # --- Ownership ---
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    user: Mapped[User] = Relationship(
+        back_populates="uploads",
+        lazy="select",
+    )
+
+    __table_args__ = (Index("ix_uploads_user_status", "user_id", "status"),)
+
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return (
             f"<Upload id={self.id} original_filename={self.original_filename!r} "
-            f"status={self.status}>"
+            f"status={self.status} user={self.user_id}>"
         )

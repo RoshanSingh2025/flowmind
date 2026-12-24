@@ -193,8 +193,8 @@ export function UploadDropzone({ onUploadSuccess, className }: UploadDropzonePro
               <p className="mt-2 font-mono text-[11px] text-muted/60">{data.upload_id}</p>
             </div>
             <p className="max-w-xs text-xs text-muted/70">
-              Stored and ready. Transcription, docs, and the knowledge base are generated next —
-              track progress on the Processing page.
+              Stored securely and queued for processing. Follow real-time keyframe, visual,
+              transcription, and documentation progress on the Processing page.
             </p>
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={handleReset}>

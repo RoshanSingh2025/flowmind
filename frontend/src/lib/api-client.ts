@@ -12,7 +12,10 @@
  * (e.g. "file_too_large" vs "unsupported_file_type").
  */
 
+import { getAccessToken, getAuthHeaders, refreshAccessToken } from "./auth";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+export const API_PREFIX = "/api/v1";
 
 export interface ApiErrorBody {
   error: {
@@ -41,29 +44,77 @@ export class ApiError extends Error {
 
 async function toApiError(response: Response): Promise<ApiError> {
   try {
-    const body = (await response.json()) as ApiErrorBody;
-    return new ApiError(response.status, body);
+    const body = (await response.json()) as {
+      error?: ApiErrorBody["error"];
+      detail?: string;
+      message?: string;
+    };
+    if (body?.error && typeof body.error.message === "string") {
+      return new ApiError(response.status, { error: body.error });
+    }
+    const fallbackMessage = body?.detail ?? body?.message;
+    if (typeof fallbackMessage === "string" && fallbackMessage.length > 0) {
+      return new ApiError(response.status, {
+        error: { code: "http_error", message: fallbackMessage, request_id: null },
+      });
+    }
+    return new ApiError(response.status, null);
   } catch {
     return new ApiError(response.status, null);
   }
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * Low-level authenticated fetch helper with a single 401 refresh-and-retry.
+ * Shared across JSON, binary/export, and upload callers.
+ */
+export async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
+  const url = path.startsWith("http://") || path.startsWith("https://") ? path : `${API_URL}${path}`;
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  const doFetch = () =>
+    fetch(url, {
+      ...init,
+      headers: {
+        ...(isFormData ? {} : { "Content-Type": "application/json" }),
+        ...getAuthHeaders(),
+        ...init?.headers,
+      },
+    });
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: {
-      ...(isFormData ? {} : { "Content-Type": "application/json" }),
-      ...init?.headers,
-    },
-  });
+  let response = await doFetch();
+
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken(API_URL);
+    if (refreshed) {
+      response = await doFetch();
+    }
+  }
+
+  return response;
+}
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await authorizedFetch(path, init);
 
   if (!response.ok) {
     throw await toApiError(response);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
   return response.json() as Promise<T>;
+}
+
+export async function apiBlob(path: string, init?: RequestInit): Promise<Blob> {
+  const response = await authorizedFetch(path, init);
+
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+
+  return response.blob();
 }
 
 export interface UploadProgress {
@@ -72,7 +123,7 @@ export interface UploadProgress {
   percent: number;
 }
 
-export function apiUpload<T>(
+function sendUploadXhr<T>(
   path: string,
   formData: FormData,
   options?: {
@@ -83,6 +134,11 @@ export function apiUpload<T>(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_URL}${path}`);
+
+    const token = getAccessToken();
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
 
     xhr.upload.onprogress = (event) => {
       if (!options?.onProgress) return;
@@ -121,10 +177,31 @@ export function apiUpload<T>(
       if (options.signal.aborted) {
         xhr.abort();
       } else {
-        options.signal.addEventListener("abort", () => xhr.abort());
+        options.signal.addEventListener("abort", () => xhr.abort(), { once: true });
       }
     }
 
     xhr.send(formData);
   });
+}
+
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  options?: {
+    onProgress?: (progress: UploadProgress) => void;
+    signal?: AbortSignal;
+  }
+): Promise<T> {
+  try {
+    return await sendUploadXhr<T>(path, formData, options);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401 && !options?.signal?.aborted) {
+      const refreshed = await refreshAccessToken(API_URL);
+      if (refreshed) {
+        return sendUploadXhr<T>(path, formData, options);
+      }
+    }
+    throw err;
+  }
 }

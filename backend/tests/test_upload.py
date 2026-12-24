@@ -29,6 +29,8 @@ def _real_mp4_bytes() -> bytes:
     import tempfile
 
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+        tmp_path_obj = Path(tmp.name)
+    try:
         subprocess.run(
             [
                 "ffmpeg",
@@ -46,12 +48,14 @@ def _real_mp4_bytes() -> bytes:
                 "-c:a",
                 "aac",
                 "-shortest",
-                tmp.name,
+                str(tmp_path_obj),
             ],
             capture_output=True,
             check=True,
         )
-        return Path(tmp.name).read_bytes()
+        return tmp_path_obj.read_bytes()
+    finally:
+        tmp_path_obj.unlink(missing_ok=True)
 
 
 async def test_create_upload_returns_initial_uploaded_status(
@@ -74,8 +78,10 @@ async def test_create_upload_returns_initial_uploaded_status(
 
 
 async def test_uploaded_file_is_saved_under_storage_uploads(
-    client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    test_app, client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from app.core.config import get_settings
+
     monkeypatch.chdir(tmp_path)
     content = _mp4_bytes()
     files = {"file": ("demo.mp4", io.BytesIO(content), "video/mp4")}
@@ -83,7 +89,8 @@ async def test_uploaded_file_is_saved_under_storage_uploads(
     response = await client.post("/api/v1/uploads", files=files)
     upload_id = response.json()["upload_id"]
 
-    expected_path = tmp_path / "storage" / "uploads" / f"{upload_id}.mp4"
+    upload_dir = Path(test_app.dependency_overrides[get_settings]().upload_dir)
+    expected_path = upload_dir / f"{upload_id}.mp4"
     assert expected_path.exists()
     assert expected_path.read_bytes() == content
 
@@ -141,13 +148,18 @@ async def test_create_upload_rejects_mismatched_mime_type(
 
 
 async def test_create_upload_rejects_file_exceeding_max_size(
-    test_app: FastAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    test_app: FastAPI,
+    auth_headers: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Enforces the size cap without needing to actually allocate 500MB in a test."""
     monkeypatch.chdir(tmp_path)
 
     def _tiny_limit_settings() -> Settings:
-        return Settings(max_upload_size_mb=0, allowed_upload_extensions=[".mp4"])
+        return get_settings().model_copy(
+            update={"max_upload_size_mb": 0, "allowed_upload_extensions": [".mp4"]}
+        )
 
     # `max_upload_size_mb=0` bytes -> any non-empty file exceeds the limit,
     # letting the test exercise the real streaming/abort path with a small payload.
@@ -156,7 +168,9 @@ async def test_create_upload_rejects_file_exceeding_max_size(
     from httpx import ASGITransport, AsyncClient
 
     transport = ASGITransport(app=test_app)
-    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with AsyncClient(
+        transport=transport, base_url="http://testserver", headers=auth_headers
+    ) as client:
         files = {"file": ("demo.mp4", io.BytesIO(b"x" * 1024), "video/mp4")}
         response = await client.post("/api/v1/uploads", files=files)
 

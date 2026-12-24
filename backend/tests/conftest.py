@@ -7,7 +7,9 @@ run the unit/integration test suite locally.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -20,9 +22,12 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from app.core.config import get_settings
 from app.database.base import Base
 from app.database.session import get_db_session, get_session_factory
 from app.main import create_app
+from app.models.user import User, UserRole
+from app.services.auth_service import AuthService
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -44,10 +49,43 @@ async def db_session(db_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, Non
 
 
 @pytest_asyncio.fixture
+async def test_user(db_session: AsyncSession) -> User:
+    user = User(
+        id=str(uuid.uuid4()),
+        email="conftest-user@example.com",
+        username="conftestuser",
+        role=UserRole.USER,
+        is_active=True,
+    )
+    user.set_password("testpassword123")
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+@pytest.fixture
+def auth_headers(test_user: User) -> dict[str, str]:
+    token = AuthService(get_settings()).create_access_token(
+        user_id=test_user.id,
+        username=test_user.username,
+        role=test_user.role.value,
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest_asyncio.fixture
 async def test_app(
-    db_engine: AsyncEngine, db_session: AsyncSession
+    db_engine: AsyncEngine, db_session: AsyncSession, tmp_path: Path
 ) -> AsyncGenerator[FastAPI, None]:
     app = create_app()
+    base_settings = get_settings()
+    test_upload_dir = tmp_path / "uploads"
+    test_upload_dir.mkdir(parents=True, exist_ok=True)
+    isolated_settings = base_settings.model_copy(update={"upload_dir": str(test_upload_dir)})
+
+    def _override_get_settings():
+        return isolated_settings
 
     async def _override_get_db_session() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
@@ -60,15 +98,22 @@ async def test_app(
         # real configured one.
         return async_sessionmaker(bind=db_engine, expire_on_commit=False)
 
+    app.dependency_overrides[get_settings] = _override_get_settings
     app.dependency_overrides[get_db_session] = _override_get_db_session
     app.dependency_overrides[get_session_factory] = _override_get_session_factory
     yield app
 
 
 @pytest_asyncio.fixture
-async def client(test_app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
+async def client(
+    test_app: FastAPI, auth_headers: dict[str, str]
+) -> AsyncGenerator[AsyncClient, None]:
     transport = ASGITransport(app=test_app)
-    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        headers=auth_headers,
+    ) as ac:
         yield ac
 
 

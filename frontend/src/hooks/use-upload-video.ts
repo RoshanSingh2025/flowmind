@@ -25,9 +25,11 @@ export const UPLOAD_ACCEPT_ATTRIBUTE = [
 function validateFile(file: File): void {
   const extension = `.${file.name.split(".").pop()?.toLowerCase() ?? ""}`;
   const extensionAllowed = (ACCEPTED_UPLOAD_EXTENSIONS as readonly string[]).includes(extension);
-  const mimeAllowed = (ACCEPTED_UPLOAD_MIME_TYPES as readonly string[]).includes(
-    file.type.toLowerCase()
-  );
+  const normalizedMime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  // Some browsers/OS drag-and-drop sources omit MIME type; allow empty type only for valid .mp4 extension.
+  const mimeAllowed =
+    normalizedMime === "" ||
+    (ACCEPTED_UPLOAD_MIME_TYPES as readonly string[]).includes(normalizedMime);
 
   if (!extensionAllowed || !mimeAllowed) {
     throw new FileValidationError(

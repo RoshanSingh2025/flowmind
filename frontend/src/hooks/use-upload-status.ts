@@ -1,23 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { apiFetch } from "@/lib/api-client";
-import type { UploadRead } from "@/types/upload";
+import type { ProcessingJobRead, UploadRead } from "@/types/upload";
 
 const POLL_INTERVAL_MS = 4000;
 
-/** Statuses that mean "nothing further will change" — polling stops here.
- * Neither ever actually occurs today (see `use-upload-status.ts` module
- * doc), since the backend has no pipeline that transitions a status past
- * "uploaded" yet. Written correctly now so nothing here needs to change
- * once it does. */
+/** Statuses that mean "nothing further will change" — polling stops here. */
 const TERMINAL_STATUSES = new Set<UploadRead["status"]>(["completed", "failed"]);
+const TERMINAL_JOB_STATUSES = new Set<ProcessingJobRead["status"]>([
+  "completed",
+  "failed",
+  "cancelled",
+]);
 
 /**
  * Polls `GET /api/v1/uploads/{uploadId}` for the real, current status of an
- * upload. Today every upload's status will read "uploaded" indefinitely —
- * the backend's processing pipeline (transcription, doc generation,
- * embedding) isn't implemented yet, so this intentionally does not simulate
- * progress. It reflects exactly what the API returns.
+ * upload. Stops automatically once the upload reaches "completed" or "failed".
  */
 export function useUploadStatus(uploadId: string | undefined) {
   return useQuery<UploadRead>({
@@ -30,5 +28,24 @@ export function useUploadStatus(uploadId: string | undefined) {
       return POLL_INTERVAL_MS;
     },
     retry: 1,
+  });
+}
+
+/**
+ * Polls `GET /api/v1/uploads/{uploadId}/job` for durable stage and progress
+ * details. Does not retry on 404 so pre-migration uploads remain clean.
+ */
+export function useUploadJob(uploadId: string | undefined) {
+  return useQuery<ProcessingJobRead>({
+    queryKey: ["upload-job", uploadId],
+    queryFn: () => apiFetch<ProcessingJobRead>(`/api/v1/uploads/${uploadId}/job`),
+    enabled: Boolean(uploadId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      if (status && TERMINAL_JOB_STATUSES.has(status)) return false;
+      if (query.state.error) return false;
+      return POLL_INTERVAL_MS;
+    },
+    retry: 0,
   });
 }

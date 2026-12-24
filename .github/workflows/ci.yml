@@ -66,12 +66,22 @@ jobs:
       - name: Black (format check)
         run: poetry run black --check .
 
+      - name: Compile check
+        run: poetry run python -m compileall -q app tests
+
+      - name: Verify migrations
+        run: poetry run alembic upgrade head
+
       - name: Run tests
+        env:
+          UPLOAD_DIR: /tmp/flowmind-ci-uploads
         run: poetry run pytest -v --cov=app --cov-report=term-missing
 
   frontend-lint-build:
     name: Frontend · Lint & Build
     runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
     defaults:
       run:
         working-directory: frontend
@@ -82,24 +92,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-
-      - name: Enable pnpm
-        run: corepack enable && corepack prepare pnpm@9 --activate
-
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile || pnpm install
+        run: npm ci
 
       - name: Lint
-        run: pnpm lint
+        run: npm run lint
 
       - name: Type-check
-        run: pnpm exec tsc --noEmit
+        run: npm run type-check
+
+      - name: Test
+        run: npm test
 
       - name: Build
-        run: pnpm build
+        run: npm run build

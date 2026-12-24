@@ -18,8 +18,8 @@ from alembic import context
 from app.core.config import get_settings
 from app.database.base import Base
 
-# Import models so they're registered on Base.metadata for autogenerate.
-from app.models import upload  # noqa: F401
+# Import all models so they're registered on Base.metadata for autogenerate.
+from app.models import annotation, job, upload, user, workflow  # noqa: F401
 
 config = context.config
 settings = get_settings()

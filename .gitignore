@@ -41,10 +41,11 @@ redis-data/
 
 *.zip
 *.tsbuildinfo
-backend/flowmind.db
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+backend/flowmind.db*
 backend/storage/
-
-*.zip
-*.tsbuildinfo
-backend/flowmind.db
-backend/storage/
+backend/outputs/
+outputs/

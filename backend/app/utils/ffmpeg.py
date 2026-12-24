@@ -17,13 +17,12 @@ from pathlib import Path
 
 from app.core.config import get_settings
 
-settings = get_settings()
-
 __all__ = [
     "VideoMetadata",
     "FFprobeError",
     "FFmpegError",
     "probe_video",
+    "has_audio_stream",
     "generate_thumbnail",
     "select_thumbnail_timestamp",
     "extract_audio",
@@ -74,6 +73,7 @@ async def probe_video(video_path: Path) -> VideoMetadata:
             parsed as valid JSON, or no video stream is present.
     """
     _ensure_file_exists(video_path)
+    settings = get_settings()
 
     command = [
         settings.ffprobe_path,
@@ -101,6 +101,40 @@ async def probe_video(video_path: Path) -> VideoMetadata:
         ) from exc
 
     return _parse_probe_payload(payload, video_path)
+
+
+async def has_audio_stream(video_path: Path) -> bool:
+    """Return True if `video_path` contains at least one audio stream.
+
+    Raises `FFprobeError` if `ffprobe` cannot inspect the file (missing binary,
+    timeout, or invalid media container).
+    """
+    _ensure_file_exists(video_path)
+    settings = get_settings()
+    command = [
+        settings.ffprobe_path,
+        "-v",
+        "error",
+        "-select_streams",
+        "a",
+        "-show_entries",
+        "stream=codec_type",
+        "-print_format",
+        "json",
+        str(video_path),
+    ]
+    stdout = await _run_subprocess(
+        command,
+        error_type=FFprobeError,
+        binary_name="ffprobe",
+        timeout_message=f"ffprobe timed out while inspecting audio streams in {video_path}",
+    )
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise FFprobeError(f"Could not parse ffprobe audio-stream JSON: {exc}") from exc
+    streams = payload.get("streams") or []
+    return any(isinstance(s, dict) and s.get("codec_type") == "audio" for s in streams)
 
 
 def select_thumbnail_timestamp(duration: float) -> float:
@@ -141,6 +175,7 @@ async def generate_thumbnail(video_path: Path, output_path: Path, timestamp: flo
     """
     _ensure_file_exists(video_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    settings = get_settings()
 
     command = [
         settings.ffmpeg_path,
@@ -189,6 +224,7 @@ async def extract_audio(video_path: Path, output_path: Path) -> None:
     """
     _ensure_file_exists(video_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    settings = get_settings()
 
     command = [
         settings.ffmpeg_path,
@@ -267,6 +303,8 @@ async def _run_subprocess(
             process times out, or it exits with a non-zero return code.
     """
     import subprocess
+
+    settings = get_settings()
 
     def _run() -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(  # noqa: S603 - command list is built internally, not from user input

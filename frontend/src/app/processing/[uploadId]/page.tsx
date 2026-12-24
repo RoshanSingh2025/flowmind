@@ -1,14 +1,14 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2, Loader2, Workflow } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
-import { useUploadStatus } from "@/hooks/use-upload-status";
+import { useUploadJob, useUploadStatus } from "@/hooks/use-upload-status";
 import { useRetryUpload } from "@/hooks/use-retry-upload";
+import { AuthenticatedThumbnail } from "@/components/ui/authenticated-thumbnail";
 import { Button } from "@/components/ui/button";
-import { API_URL } from "@/lib/api-client";
+import { API_URL, ApiError } from "@/lib/api-client";
 import { formatBytes } from "@/lib/utils";
 
 const PIPELINE_STEPS = [
@@ -38,7 +38,22 @@ export default function ProcessingPage() {
   const uploadId = params.uploadId;
 
   const { data, isLoading, isError, error } = useUploadStatus(uploadId);
+  const { data: job } = useUploadJob(uploadId);
   const { mutate: retryUpload, isPending: isRetrying, error: retryError } = useRetryUpload(uploadId);
+
+  const stageLabels: Record<string, string> = {
+    queued: "Queued for worker",
+    claiming: "Starting worker",
+    keyframes: "Extracting keyframes",
+    visual_analysis: "Analyzing UI visually",
+    transcription: "Transcribing audio",
+    reasoning: "Correlating audio & visual evidence",
+    workflow: "Reconstructing workflow steps",
+    documentation: "Generating documentation",
+    persistence: "Saving results",
+    completed: "Completed",
+  };
+  const stageLabel = job ? (stageLabels[job.current_stage] ?? job.current_stage) : null;
 
   const hasMetadata = data && (data.duration || data.width || data.codec);
 
@@ -111,14 +126,24 @@ export default function ProcessingPage() {
             <div className="flex flex-col items-center gap-4 rounded-2xl border border-red-500/25 bg-red-500/[0.05] p-8">
               <AlertTriangle className="h-6 w-6 text-red-400" />
               <div>
-                <p className="text-sm font-medium text-foreground">Couldn&apos;t find this upload</p>
+                <p className="text-sm font-medium text-foreground">
+                  {error instanceof ApiError && error.status === 401
+                    ? "Sign in required"
+                    : "Couldn\u0027t find this upload"}
+                </p>
                 <p className="mt-1 max-w-xs text-xs text-muted">
                   {error instanceof Error ? error.message : "It may not exist, or the id is invalid."}
                 </p>
               </div>
-              <Link href="/upload" className="text-sm text-indigo hover:underline">
-                Start a new upload
-              </Link>
+              {error instanceof ApiError && error.status === 401 ? (
+                <Link href="/login" className="text-sm text-indigo hover:underline">
+                  Sign in to view this recording
+                </Link>
+              ) : (
+                <Link href="/upload" className="text-sm text-indigo hover:underline">
+                  Start a new upload
+                </Link>
+              )}
             </div>
           )}
 
@@ -132,12 +157,10 @@ export default function ProcessingPage() {
               )}
               {data.thumbnail_path ? (
                 <div className="relative h-32 w-full max-w-xs">
-                  <Image
+                  <AuthenticatedThumbnail
                     src={`${API_URL}/api/v1/uploads/${uploadId}/thumbnail`}
-                    alt=""
-                    fill
-                    sizes="320px"
-                    className="rounded-xl border border-border/15 object-cover"
+                    alt={data.original_filename}
+                    className="h-full w-full rounded-xl border border-border/15 object-cover"
                   />
                   <div className="absolute -bottom-2 -right-2 flex h-8 w-8 items-center justify-center rounded-full border border-border/20 bg-background shadow-lg">
                     {data.status === "completed" ? (
@@ -184,17 +207,84 @@ export default function ProcessingPage() {
                 </p>
               )}
 
+              {job && (
+                <div className="w-full rounded-xl border border-border/15 bg-white/[0.02] p-4 text-left">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono uppercase tracking-wider text-teal/80">
+                      {stageLabel}
+                    </span>
+                    <span className="font-mono text-muted">
+                      {job.progress_percent}% · attempt {job.attempt_count}/{job.max_attempts}
+                    </span>
+                  </div>
+                  <div
+                    className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10"
+                    role="progressbar"
+                    aria-valuenow={job.progress_percent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Processing progress"
+                  >
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-indigo to-teal transition-all duration-300"
+                      style={{ width: `${Math.max(0, Math.min(100, job.progress_percent))}%` }}
+                    />
+                  </div>
+                  {job.status === "failed" && job.last_error && (
+                    <p className="mt-2 text-xs text-red-400">Last job error: {job.last_error}</p>
+                  )}
+                  <ol className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-mono">
+                    {[
+                      { key: "keyframes", label: "Keyframes", minPct: 15 },
+                      { key: "visual_analysis", label: "Visual AI", minPct: 35 },
+                      { key: "transcription", label: "Whisper", minPct: 55 },
+                      { key: "reasoning", label: "Reasoning", minPct: 70 },
+                      { key: "workflow", label: "Workflow", minPct: 80 },
+                      { key: "documentation", label: "Docs AI", minPct: 90 },
+                      { key: "persistence", label: "Persist", minPct: 95 },
+                      { key: "completed", label: "Done", minPct: 100 },
+                    ].map((s) => {
+                      const reached = job.progress_percent >= s.minPct;
+                      const isCurrent = job.current_stage === s.key && job.status !== "completed";
+                      return (
+                        <li
+                          key={s.key}
+                          className={`rounded-md border px-2 py-1 text-center ${
+                            reached
+                              ? "border-teal/40 bg-teal/10 text-teal"
+                              : isCurrent
+                                ? "border-indigo/40 bg-indigo/15 text-indigo-300"
+                                : "border-white/10 bg-white/[0.02] text-muted/60"
+                          }`}
+                        >
+                          {s.label}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              )}
+
               {data.status === "completed" && (
                 <>
                   <p className="max-w-sm text-xs text-muted/70">
-                    Documentation, SOP, FAQ, and summary have been generated.
+                    Workflow steps, evidence references, documentation, SOP, FAQ, and summary are
+                    ready for review and export.
                   </p>
-                  <Link
-                    href={`/results/${uploadId}`}
-                    className="rounded-lg bg-gradient-to-r from-indigo to-teal px-4 py-2 text-sm font-medium text-background"
-                  >
-                    View results
-                  </Link>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <Link
+                      href={`/recordings/${uploadId}`}
+                      className="rounded-lg bg-gradient-to-r from-indigo to-teal px-4 py-2 text-sm font-medium text-background"
+                    >
+                      Review &amp; approve steps
+                    </Link>
+                    <Link
+                      href={`/results/${uploadId}`}
+                      className="rounded-lg border border-border/30 bg-white/5 px-4 py-2 text-sm font-medium text-foreground hover:bg-white/10"
+                    >
+                      View docs &amp; evidence
+                    </Link>
+                  </div>
                 </>
               )}
 

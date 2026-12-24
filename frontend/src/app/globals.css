@@ -11,7 +11,7 @@
   --border: 220 20% 90%;
 
   /* Duotone accent system:
-     indigo = raw input (the screen recording)
+     indigo =linkedin raw input (the screen recording)
      teal   = structured output (the generated knowledge base)
      Used deliberately, not decoratively — see hero + architecture sections. */
   --accent-indigo: 249 82% 68%;

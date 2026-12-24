@@ -25,16 +25,40 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.error_handlers import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.middleware import LoggingMiddleware, RequestIDMiddleware
+from app.core.rate_limit import InMemoryRateLimiter
+from app.database.session import get_session_factory
+from app.repositories.job_repository import ProcessingJobRepository
+from app.repositories.upload_repository import UploadRepository
 
 settings = get_settings()
 configure_logging(settings)
 logger = get_logger(__name__)
+
+
+async def _recover_orphaned_uploads(app: FastAPI) -> None:
+    """Recover uploads and processing jobs left active after an unclean shutdown."""
+    factory_provider = app.dependency_overrides.get(get_session_factory, get_session_factory)
+    session_factory = factory_provider()
+    try:
+        async with session_factory() as session:
+            recovered_uploads = await UploadRepository(session).recover_stale_processing_uploads()
+            recovered_jobs = await ProcessingJobRepository(session).recover_stale_jobs()
+            await session.commit()
+            if recovered_uploads or recovered_jobs:
+                logger.warning(
+                    "stale_processing_uploads_recovered",
+                    count=recovered_uploads,
+                    jobs_count=recovered_jobs,
+                )
+    except SQLAlchemyError as exc:
+        logger.warning("startup_recovery_skipped", error=str(exc))
 
 
 @asynccontextmanager
@@ -48,6 +72,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         loop_type=type(loop).__name__,
         loop_module=type(loop).__module__,
     )
+
+    await _recover_orphaned_uploads(app)
 
     logger.info(
         "application_startup",
@@ -69,11 +95,12 @@ def create_app() -> FastAPI:
         openapi_url=settings.openapi_url,
         lifespan=lifespan,
     )
+    app.state.rate_limiter = InMemoryRateLimiter(max_keys=settings.rate_limit_max_keys)
 
     # --- Middleware (order matters: outermost added last executes first) ---
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[str(origin) for origin in settings.backend_cors_origins],
+        allow_origins=[str(origin).rstrip("/") for origin in settings.backend_cors_origins],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

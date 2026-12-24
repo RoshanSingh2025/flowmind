@@ -13,6 +13,53 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.upload import UploadStatus
+from app.models.workflow import WorkflowStatus
+from app.schemas.job import ProcessingJobRead
+from app.schemas.workflow_step import (
+    BulkApproveRequest,
+    BulkApproveResponse,
+    BulkApproveStepSummary,
+    StepApproveRequest,
+    WorkflowStepResponse,
+)
+
+__all__ = [
+    "BulkApproveRequest",
+    "BulkApproveResponse",
+    "BulkApproveStepSummary",
+    "FrameMetadataResponse",
+    "ProcessingJobRead",
+    "RegenerateDocumentationRequest",
+    "RegenerateDocumentationResponse",
+    "ResultsResponse",
+    "StepApproveRequest",
+    "TranscriptSegmentResponse",
+    "UploadCreateResponse",
+    "UploadListResponse",
+    "UploadRead",
+    "WorkflowStepResponse",
+]
+
+
+class TranscriptSegmentResponse(BaseModel):
+    """Single Whisper transcript segment with start/end timestamps."""
+
+    text: str
+    start: float
+    end: float
+    confidence: float = 1.0
+
+
+class FrameMetadataResponse(BaseModel):
+    """Persisted evidence keyframe metadata exposed via a safe API URL (no disk paths)."""
+
+    frame_index: int
+    timestamp_seconds: float
+    url: str
+    sha256_hash: str = ""
+    phash: str = ""
+    width: int | None = None
+    height: int | None = None
 
 
 class UploadCreateResponse(BaseModel):
@@ -62,11 +109,14 @@ class UploadRead(BaseModel):
 
     # --- Pipeline outputs (populated by the background processing pipeline) ---
     transcript: str | None = None
+    transcription_segments_json: str | None = None
     documentation_markdown: str | None = None
     sop_markdown: str | None = None
     faq_markdown: str | None = None
     summary_markdown: str | None = None
     processing_error: str | None = None
+    workflow_id: str | None = None
+    user_id: str | None = Field(default=None, exclude=True)
 
 
 class UploadListResponse(BaseModel):
@@ -95,3 +145,37 @@ class ResultsResponse(BaseModel):
     faq: str | None
     summary: str | None
     error: str | None
+    workflow_steps: list[WorkflowStepResponse] = Field(default_factory=list)
+    transcription_segments: list[TranscriptSegmentResponse] = Field(default_factory=list)
+    frames: list[FrameMetadataResponse] = Field(default_factory=list)
+    workflow_id: str | None = None
+    overall_review_status: WorkflowStatus | None = None
+    evidence_coverage: float | None = None
+    user_id: str | None = Field(default=None, exclude=True)
+
+
+class RegenerateDocumentationRequest(BaseModel):
+    """Request body for regenerating narrative docs from canonical workflow steps."""
+
+    confirm_overwrite: bool = Field(
+        default=False,
+        description=(
+            "Must be true when existing documentation, SOP, FAQ, or summary content "
+            "would be replaced."
+        ),
+    )
+
+
+class RegenerateDocumentationResponse(BaseModel):
+    """Response returned after regenerating documentation from canonical steps."""
+
+    upload_id: uuid.UUID
+    workflow_id: str
+    documentation: str
+    sop: str
+    faq: str
+    summary: str
+    regenerated_at: datetime
+    steps_used: int
+    approved_steps_count: int
+    uncertain_steps_count: int

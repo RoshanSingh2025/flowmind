@@ -81,11 +81,43 @@ class Settings(BaseSettings):
     whisper_model_size: str = "base"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
+    whisper_language: str | None = None
+    whisper_initial_prompt: str | None = (
+        "Software walkthrough and technical tutorial covering web UI controls, "
+        "settings, navigation menus, dialogs, forms, buttons, dashboards, "
+        "API keys, tokens, webhooks, OAuth, SDKs, CLI commands, Git, pull requests, "
+        "CI/CD pipelines, deployments, environment variables, databases, SQL, JSON, and REST APIs."
+    )
+    whisper_vad_filter: bool = True
+    whisper_condition_on_previous_text: bool = False
+    whisper_compression_ratio_threshold: float = 2.4
+    whisper_no_speech_threshold: float = 0.6
 
-    # --- Document generation (Gemini API, free tier) ---
+    # --- Keyframe extraction ---
+    keyframe_max_frames: int = Field(default=300, ge=1, le=2000)
+    keyframe_max_analysis_frames: int = Field(default=300, ge=10, le=2000)
+    keyframe_sampling_interval: float = Field(default=5.0, gt=0.0)
+    keyframe_diff_threshold: int = Field(default=12, ge=1, le=64)
+    keyframe_min_time_between_seconds: float = Field(default=0.5, gt=0.0)
+
+    # --- Document generation & visual analysis (Gemini API, free tier) ---
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-3.5-flash"
+    gemini_model: str = "gemini-2.5-flash"
     gemini_timeout: int = 60
+    gemini_vision_max_frames: int = 30
+    gemini_vision_min_interval_seconds: float = 0.25
+    gemini_vision_max_image_dim: int = Field(default=1600, ge=320, le=4096)
+    gemini_vision_dedup_hamming_threshold: int = Field(default=3, ge=0, le=16)
+    gemini_vision_max_failure_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    # --- Rate limiting (in-memory per process) ---
+    rate_limit_enabled: bool = True
+    trust_proxy_headers: bool = False
+    rate_limit_max_keys: int = Field(default=10_000, ge=100)
+    auth_rate_limit_requests: int = 20
+    auth_rate_limit_window_seconds: int = 60
+    upload_rate_limit_requests: int = 30
+    upload_rate_limit_window_seconds: int = 60
 
     @field_validator("backend_cors_origins", mode="before")
     @classmethod

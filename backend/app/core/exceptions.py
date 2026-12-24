@@ -46,9 +46,19 @@ class ForbiddenError(FlowMindError):
     error_code = "forbidden"
 
 
+class RateLimitError(FlowMindError):
+    status_code = 429
+    error_code = "rate_limit_exceeded"
+
+
 class UnsupportedFileTypeError(ValidationError):
     error_code = "unsupported_file_type"
 
 
 class FileTooLargeError(ValidationError):
     error_code = "file_too_large"
+
+
+class ExternalServiceError(FlowMindError):
+    status_code = 502
+    error_code = "external_service_error"
